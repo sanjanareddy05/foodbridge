@@ -1,3 +1,4 @@
+import { useListingActions as usePersistedPickupActions } from '../hooks'
 import React, { useState } from 'react'
 import { useApp, ACTIONS } from '../context/AppContext.jsx'
 import { useAuth } from '../context/AuthContext.tsx'
@@ -21,99 +22,63 @@ const getStep = l =>
   l.acceptedAt             ? 1 : 0
 
 function QRModal({ listing, onClose }) {
-  const { dispatch, showToast } = useApp()
-  const [verified, setVerified] = useState(!!listing.qrVerified)
-  const [scanning, setScanning] = useState(false)
+  const { refreshListings, showToast } = useApp()
+  const { verifyQR, markDelivered } = usePersistedPickupActions()
+  const [code, setCode] = useState('')
+  const [verified, setVerified] = useState(Boolean(listing.qrVerified))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
-  const scan = () => {
-    setScanning(true)
-    setTimeout(() => {
-      const qr = generateQRCode(listing.id)
-      dispatch({ type: ACTIONS.VERIFY_QR, payload: { listingId: listing.id, qrCode: qr.code } })
-      setVerified(true)
-      setScanning(false)
-      showToast(`QR ${qr.code} verified — pickup confirmed`, 'success')
-    }, 1400)
+  const reload = async () => {
+    try { await refreshListings() }
+    catch (err) { console.error(err); showToast('Saved. Refresh the page to reload tracking.', 'error') }
   }
 
-  const deliver = () => {
-    dispatch({ type: ACTIONS.MARK_DELIVERED, payload: { listingId: listing.id } })
-    showToast(`${listing.name} marked as delivered ✓`, 'success')
-    onClose()
+  const scan = async () => {
+    if (busy || !code.trim()) return
+    setBusy(true); setError('')
+    try {
+      await verifyQR(listing.id, code.trim())
+      setVerified(true)
+      setCode('')
+      showToast('Pickup verified by server', 'success')
+      await reload()
+    } catch (err) { setError(err.message || 'QR verification failed') }
+    finally { setBusy(false) }
+  }
+
+  const deliver = async () => {
+    if (!verified || busy) return
+    setBusy(true); setError('')
+    try {
+      await markDelivered(listing.id)
+      showToast('Delivery confirmed', 'success')
+      await reload()
+      onClose()
+    } catch (err) { setError(err.message || 'Delivery failed') }
+    finally { setBusy(false) }
   }
 
   return (
-    <div style={{ position:'fixed',inset:0,background:'rgba(0,0,0,0.78)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:500,backdropFilter:'blur(6px)' }} onClick={onClose}>
-      <div style={{ background:'#141414',border:'1px solid rgba(255,255,255,0.1)',borderRadius:18,padding:'2rem',width:360,maxWidth:'92vw',textAlign:'center',animation:'fade-in 0.2s ease' }} onClick={e=>e.stopPropagation()}>
-        <div style={{ fontSize:16,fontWeight:700,color:'#fff',marginBottom:4 }}>QR Verification</div>
-        <div style={{ fontSize:13,color:'rgba(255,255,255,0.4)',marginBottom:24 }}>Volunteer scans this at the pickup point</div>
-
-        {/* QR visual */}
-        <div style={{ width:180,height:180,margin:'0 auto 16px',background:verified?'#052e16':'#fff',borderRadius:12,display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.4s',position:'relative',overflow:'hidden' }}>
-          {verified ? (
-            <div style={{ fontSize:64,animation:'pop 0.35s ease' }}>✅</div>
-          ) : scanning ? (
-            <div style={{ position:'relative',width:'100%',height:'100%',display:'flex',alignItems:'center',justifyContent:'center' }}>
-              <svg width="160" height="160" viewBox="0 0 160 160">
-                <rect width="160" height="160" fill="white"/>
-                <rect x="10" y="10" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-                <rect x="20" y="20" width="30" height="30" rx="2" fill="#111"/>
-                <rect x="100" y="10" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-                <rect x="110" y="20" width="30" height="30" rx="2" fill="#111"/>
-                <rect x="10" y="100" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-                <rect x="20" y="110" width="30" height="30" rx="2" fill="#111"/>
-                <rect x="72" y="10" width="8" height="8" fill="#111"/><rect x="72" y="24" width="8" height="8" fill="#111"/>
-                <rect x="10" y="72" width="8" height="8" fill="#111"/><rect x="24" y="72" width="8" height="8" fill="#111"/>
-                <rect x="72" y="72" width="8" height="8" fill="#16a34a"/>
-                <rect x="100" y="72" width="8" height="8" fill="#111"/><rect x="114" y="86" width="8" height="8" fill="#111"/>
-                <rect x="100" y="100" width="8" height="8" fill="#111"/><rect x="128" y="100" width="8" height="8" fill="#111"/>
-              </svg>
-              <div style={{ position:'absolute',left:0,right:0,height:3,background:'rgba(22,163,74,0.7)',top:0,animation:'scan-bar 1.4s ease-in-out infinite',boxShadow:'0 0 8px #16a34a' }}/>
-            </div>
-          ) : (
-            <svg width="160" height="160" viewBox="0 0 160 160">
-              <rect width="160" height="160" fill="white"/>
-              <rect x="10" y="10" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-              <rect x="20" y="20" width="30" height="30" rx="2" fill="#111"/>
-              <rect x="100" y="10" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-              <rect x="110" y="20" width="30" height="30" rx="2" fill="#111"/>
-              <rect x="10" y="100" width="50" height="50" rx="4" fill="none" stroke="#111" strokeWidth="4"/>
-              <rect x="20" y="110" width="30" height="30" rx="2" fill="#111"/>
-              <rect x="72" y="10" width="8" height="8" fill="#111"/><rect x="72" y="24" width="8" height="8" fill="#111"/>
-              <rect x="10" y="72" width="8" height="8" fill="#111"/><rect x="24" y="72" width="8" height="8" fill="#111"/>
-              <rect x="72" y="72" width="8" height="8" fill="#16a34a"/>
-              <rect x="100" y="72" width="8" height="8" fill="#111"/><rect x="114" y="86" width="8" height="8" fill="#111"/>
-              <rect x="100" y="100" width="8" height="8" fill="#111"/>
-            </svg>
-          )}
-        </div>
-
-        <div style={{ fontFamily:'monospace',fontSize:12,color:'rgba(255,255,255,0.4)',background:'#1a1a1a',padding:'6px 12px',borderRadius:6,display:'inline-block',marginBottom:20 }}>
-          {listing.qrCode ?? `FB-${listing.id}-PENDING`}
-        </div>
-
-        {verified ? (
-          <div style={{ display:'flex',flexDirection:'column',gap:10 }}>
-            <div style={{ display:'flex',alignItems:'center',justifyContent:'center',gap:8,padding:'10px',background:'rgba(22,163,74,0.15)',borderRadius:9,fontSize:13,color:'#4ade80',fontWeight:600 }}>
-              ✓ Pickup verified successfully
-            </div>
-            <Button onClick={deliver} style={{ width:'100%' }}>Mark as delivered</Button>
-          </div>
+    <div style={{position:'fixed',inset:0,zIndex:500,background:'rgba(0,0,0,.72)',display:'flex',alignItems:'center',justifyContent:'center'}}>
+      <div style={{background:'#141414',color:'#fff',border:'1px solid rgba(255,255,255,.12)',borderRadius:16,padding:24,width:420,maxWidth:'92vw'}}>
+        <h3 style={{margin:'0 0 8px'}}>QR verification</h3>
+        <p style={{fontSize:13,color:'#aaa'}}>{listing.name}</p>
+        {!verified ? (
+          <>
+            <p style={{fontSize:13,color:'#aaa'}}>Enter the actual pickup code supplied by the donor or NGO. This is manual verification, not a camera scan.</p>
+            <input value={code} onChange={e=>setCode(e.target.value)} placeholder="FB-..." autoComplete="off" disabled={busy} style={{width:'100%',boxSizing:'border-box',padding:12,marginBottom:12,borderRadius:8,border:'1px solid #444',background:'#1a1a1a',color:'#fff'}} />
+            <Button onClick={scan} disabled={busy || !code.trim()} style={{width:'100%'}}>{busy?'Verifying...':'Verify pickup code'}</Button>
+          </>
         ) : (
-          <Button
-            onClick={scan}
-            disabled={scanning}
-            style={{ width:'100%',marginBottom:10,background:scanning?'#0d1f0d':'#16a34a',color:scanning?'#4ade80':'#fff' }}
-          >
-            {scanning ? '📡 Scanning…' : '📱 Simulate QR scan'}
-          </Button>
+          <>
+            <p style={{color:'#4ade80'}}>Pickup verified by server.</p>
+            <Button onClick={deliver} disabled={busy} style={{width:'100%'}}>{busy?'Saving...':'Mark as delivered'}</Button>
+          </>
         )}
-
-        {!verified && (
-          <Button variant="ghost" onClick={onClose} style={{ width:'100%',marginTop:8 }}>Close</Button>
-        )}
+        {error && <p role="alert" style={{fontSize:13,color:'#f87171'}}>{error}</p>}
+        <Button variant="ghost" onClick={onClose} disabled={busy} style={{width:'100%',marginTop:10}}>Close</Button>
       </div>
-      <style>{`@keyframes scan-bar{0%{top:0;opacity:0}10%{opacity:1}90%{opacity:1}100%{top:calc(100% - 3px);opacity:0}} @keyframes pop{0%{transform:scale(0.3)}70%{transform:scale(1.1)}100%{transform:scale(1)}}`}</style>
     </div>
   )
 }
@@ -133,7 +98,7 @@ export default function Tracking() {
       <div style={{ display:'flex',alignItems:'center',gap:12 }}>
         <span style={{ fontSize:15,fontWeight:700,color:'#fff' }}>Active pickups</span>
         <LiveBadge />
-        <span style={{ marginLeft:'auto',fontSize:12,color:'rgba(255,255,255,0.28)' }}>{active.length} active · {recent.length} delivered today</span>
+        <span style={{ marginLeft:'auto',fontSize:12,color:'rgba(255,255,255,0.28)' }}>{active.length} active · {recent.length} delivered</span>
       </div>
 
       {/* Empty state */}
@@ -158,10 +123,12 @@ export default function Tracking() {
               <div style={{ display:'flex',gap:8 }}>
                 {(user?.role === 'volunteer' || user?.role === 'admin') && <Button variant="ghost" size="sm" onClick={() => setQrTarget(l)}>📱 QR Verify</Button>}
                 {(user?.role === 'volunteer' || user?.role === 'admin') && l.qrVerified && l.status !== 'delivered' && (
-                  <Button size="sm" onClick={() => {
-                    dispatch({ type: ACTIONS.MARK_DELIVERED, payload: { listingId: l.id } })
-                    showToast(`${l.name} delivered ✓`, 'success')
-                  }}>✓ Mark delivered</Button>
+                  <Button
+  size="sm"
+  onClick={() => setQrTarget(l)}
+>
+  ✓ Mark delivered
+</Button>
                 )}
               </div>
             </CardHeader>
@@ -188,7 +155,7 @@ export default function Tracking() {
 
               {/* Info row */}
               <div style={{ display:'flex',gap:10,marginTop:16,flexWrap:'wrap' }}>
-                {[['⏱️','ETA','~18 min','#60a5fa'],[l.emoji,'Qty',`${l.quantity} ${l.unit}`,'#fff']].map(([ic,lbl,val,col],i)=>(
+                {[['⏱️','ETA','Not available','#60a5fa'],[l.emoji,'Qty',`${l.quantity} ${l.unit}`,'#fff']].map(([ic,lbl,val,col],i)=>(
                   <div key={i} style={{ background:'#1a1a1a',borderRadius:9,padding:'9px 13px',display:'flex',gap:8,alignItems:'center',flex:1,minWidth:100 }}>
                     <span style={{ fontSize:18 }}>{ic}</span>
                     <div>

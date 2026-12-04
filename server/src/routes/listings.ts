@@ -160,6 +160,9 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 router.post('/', authenticate, requireRole('restaurant', 'admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = CreateListingSchema.parse(req.body)
+    if (new Date(body.pickup_deadline).getTime() <= Date.now()) {
+      throw new ConflictError('Pickup deadline must be in the future')
+    }
 
     // Get org ID for this user
     const org = await db.queryOne<{ id: string }>(
@@ -331,10 +334,13 @@ router.post('/:id/deliver', authenticate, requireRole('volunteer', 'admin'), asy
       if (!assigned) throw new ForbiddenError('This pickup is not assigned to you')
     }
     await db.withTransaction(async (client) => {
-      await client.query(
-        `UPDATE listings SET status = 'delivered', delivered_at = NOW() WHERE id = $1`,
+      const transition = await client.query(
+        `UPDATE listings SET status = 'delivered', delivered_at = NOW()
+         WHERE id = $1 AND status = 'in_transit' AND qr_verified_at IS NOT NULL
+         RETURNING id`,
         [req.params.id]
       )
+      if (!transition.rows.length) throw new ConflictError('Delivery requires an in-transit, QR-verified pickup that has not already been delivered')
       const pickupResult = await client.query<{ id: string }>(
         'SELECT id FROM pickups WHERE listing_id = $1', [req.params.id]
       )
@@ -408,7 +414,7 @@ async function notifyNearbyNGOs(listing: Record<string, unknown>) {
   if (!ngos.length) return
 
   const values = ngos.map((_, i) =>
-    `($${i * 5 + 1}, 'urgent'::notif_type, $${i * 5 + 2}, $${i * 5 + 3}, $${i * 5 + 4})`
+    `($${i * 4 + 1}, 'urgent'::notif_type, $${i * 4 + 2}, $${i * 4 + 3}, $${i * 4 + 4})`
   ).join(',')
 
   const params = ngos.flatMap(ngo => [

@@ -1,14 +1,25 @@
 import React, { useState, useEffect } from 'react'
-import { useApp, ACTIONS } from '../context/AppContext.jsx'
+import { useApp } from '../context/AppContext.jsx'
+import { api } from '../lib/api'
 import { useSpoilagePrediction } from '../hooks/useAI.js'
 import { Card, CardHeader, CardBody, Button, Input, Select, FieldLabel, Spinner, SpoilageBar } from '../components/ui/index.jsx'
 import { spoilageColor } from '../utils/helpers'
 import { FOOD_TYPES, STORAGE_CONDITIONS, FOOD_EMOJIS } from '../data/mockData'
 
-const BLANK = { name:'',type:'',source:'',quantity:'',unit:'kg',preparedAt:'',pickupDeadline:'',storage:'',allergens:'',notes:'',distance:'' }
+const BLANK = { name:'',type:'',quantity:'',unit:'kg',preparedAt:'',pickupDeadline:'',storage:'',allergens:'',notes:'',pickupAddress:'',pickupLat:'',pickupLng:'' }
+const FOOD = {'Cooked Meals':'cooked_meals','Bakery':'bakery','Raw Produce':'raw_produce','Dairy':'dairy','Catering / Event':'catering_event','Packaged Food':'packaged_food'}
+const STORAGE = {'Room Temperature':'room_temperature','Refrigerated':'refrigerated','Hot / Heated':'hot_heated','Frozen':'frozen'}
+function preparedDate(time) {
+  if (!time) return undefined
+  const [h,m] = time.split(':').map(Number)
+  const d = new Date()
+  d.setHours(h,m,0,0)
+  return d
+}
 
 export default function AddListing() {
-  const { dispatch, showToast } = useApp()
+  const { refreshListings, showToast } = useApp()
+  const [submitting, setSubmitting] = useState(false)
   const { prediction, loading, predict, reset } = useSpoilagePrediction()
   const [form, setForm]     = useState(BLANK)
   const [errors, setErrors] = useState({})
@@ -31,35 +42,53 @@ export default function AddListing() {
 
   const validate = () => {
     const e = {}
-    if (!form.name.trim())                           e.name     = 'Required'
-    if (!form.type)                                  e.type     = 'Required'
-    if (!form.source.trim())                         e.source   = 'Required'
-    if (!form.quantity || Number(form.quantity) <= 0) e.quantity = 'Enter a valid quantity'
-    if (!form.pickupDeadline)                        e.pickupDeadline = 'Required'
-    if (!form.storage)                               e.storage  = 'Required'
-    if (!form.distance || Number(form.distance) <= 0) e.distance = 'Required'
+    if (form.name.trim().length < 2 || form.name.trim().length > 255) e.name = 'Enter 2-255 characters'
+    if (!FOOD[form.type]) e.type = 'Required'
+    if (!Number.isFinite(Number(form.quantity)) || Number(form.quantity) <= 0 || Number(form.quantity) > 10000) e.quantity = 'Enter a quantity between 0 and 10000'
+    const deadline = new Date(form.pickupDeadline).getTime()
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) e.pickupDeadline = 'Choose a future date and time'
+    if (!STORAGE[form.storage]) e.storage = 'Required'
+    if (form.pickupAddress.trim().length < 5 || form.pickupAddress.trim().length > 500) e.pickupAddress = 'Enter a pickup address (5-500 characters)'
+    if (!form.pickupLat.trim() || !Number.isFinite(Number(form.pickupLat)) || Math.abs(Number(form.pickupLat)) > 90) e.pickupLat = 'Latitude must be between -90 and 90'
+    if (!form.pickupLng.trim() || !Number.isFinite(Number(form.pickupLng)) || Math.abs(Number(form.pickupLng)) > 180) e.pickupLng = 'Longitude must be between -180 and 180'
+    if (form.notes.length > 1000) e.notes = 'Maximum 1000 characters'
+    const prepared = preparedDate(form.preparedAt)
+    if (prepared && (prepared.getTime() > Date.now() || prepared.getTime() >= deadline)) e.preparedAt = 'Preparation must be before now and pickup'
     return e
   }
 
-  const submit = e => {
+  const submit = async e => {
     e.preventDefault()
+    if (submitting) return
     const errs = validate()
     if (Object.keys(errs).length) { setErrors(errs); return }
-    dispatch({
-      type: ACTIONS.ADD_LISTING,
-      payload: {
-        ...form,
+    setSubmitting(true)
+    try {
+      await api.post('/listings', {
+        name: form.name.trim(),
+        food_type: FOOD[form.type],
         quantity: Number(form.quantity),
-        distance: Number(form.distance),
-        spoilageRisk: prediction?.risk ?? 40,
-        emoji: FOOD_EMOJIS[form.type] ?? '🍽️',
-        sourceId: `R${Date.now()}`,
-        location: { lat: 23.2599 + (Math.random()-0.5)*0.06, lng: 77.4126 + (Math.random()-0.5)*0.06 },
-      },
-    })
-    showToast(`Listed ${form.quantity}${form.unit} of ${form.name} — NGOs notified!`, 'success')
-    setDone(true)
-    setTimeout(() => { setForm(BLANK); setDone(false); reset() }, 2800)
+        unit: form.unit,
+        storage: STORAGE[form.storage],
+        allergens: form.allergens.split(',').map(a => a.trim()).filter(Boolean),
+        notes: form.notes.trim() || undefined,
+        prepared_at: preparedDate(form.preparedAt)?.toISOString(),
+        pickup_deadline: new Date(form.pickupDeadline).toISOString(),
+        pickup_lat: Number(form.pickupLat),
+        pickup_lng: Number(form.pickupLng),
+        pickup_address: form.pickupAddress.trim(),
+      })
+      setDone(true)
+      showToast('Listing saved successfully', 'success')
+      try { await refreshListings() } catch (err) {
+        console.error(err)
+        showToast('Listing saved. Refresh the page to reload listings.', 'error')
+      }
+      setTimeout(() => { setForm(BLANK); setDone(false); reset() }, 2800)
+    } catch (err) {
+      console.error(err)
+      showToast(err.message || 'Failed to save listing', 'error')
+    } finally { setSubmitting(false) }
   }
 
   return (
@@ -70,7 +99,7 @@ export default function AddListing() {
         <CardHeader>
           <div>
             <div style={{ fontSize:15,fontWeight:700,color:'#fff' }}>Add surplus food listing</div>
-            <div style={{ fontSize:12,color:'rgba(255,255,255,0.38)',marginTop:3 }}>Takes ~60 s · Nearby NGOs notified instantly</div>
+            <div style={{ fontSize:12,color:'rgba(255,255,255,0.38)',marginTop:3 }}>Save a donation for nearby NGOs</div>
           </div>
           <span style={{ fontSize:11,padding:'3px 10px',borderRadius:9999,background:'rgba(34,197,94,0.1)',color:'#4ade80',fontWeight:600 }}>🧠 AI scoring active</span>
         </CardHeader>
@@ -79,7 +108,7 @@ export default function AddListing() {
           <div style={{ padding:'5rem 2rem',textAlign:'center' }}>
             <div style={{ fontSize:56,marginBottom:16 }}>✅</div>
             <div style={{ fontSize:20,fontWeight:700,color:'#4ade80' }}>Listing posted!</div>
-            <div style={{ fontSize:13,color:'rgba(255,255,255,0.4)',marginTop:8 }}>NGOs within 5 km have been notified</div>
+            <div style={{ fontSize:13,color:'rgba(255,255,255,0.4)',marginTop:8 }}>Your donation was saved to the database</div>
           </div>
         ) : (
           <form onSubmit={submit}>
@@ -99,14 +128,17 @@ export default function AddListing() {
                   </Select>
                 </div>
 
-                <div>
-                  <FieldLabel error={errors.source}>Donor / Source name *</FieldLabel>
-                  <Input value={form.source} onChange={e=>set('source',e.target.value)} placeholder="e.g. Spice Route Restaurant" error={errors.source} />
+                <div style={{ gridColumn:'1/-1' }}>
+                  <FieldLabel error={errors.pickupAddress}>Pickup address *</FieldLabel>
+                  <Input value={form.pickupAddress} onChange={e=>set('pickupAddress',e.target.value)} placeholder="Full pickup address" error={errors.pickupAddress} />
                 </div>
-
                 <div>
-                  <FieldLabel error={errors.distance}>Distance from you (km) *</FieldLabel>
-                  <Input type="number" value={form.distance} onChange={e=>set('distance',e.target.value)} placeholder="1.5" error={errors.distance} />
+                  <FieldLabel error={errors.pickupLat}>Pickup latitude *</FieldLabel>
+                  <Input value={form.pickupLat} onChange={e=>set('pickupLat',e.target.value)} placeholder="23.2599" error={errors.pickupLat} />
+                </div>
+                <div>
+                  <FieldLabel error={errors.pickupLng}>Pickup longitude *</FieldLabel>
+                  <Input value={form.pickupLng} onChange={e=>set('pickupLng',e.target.value)} placeholder="77.4126" error={errors.pickupLng} />
                 </div>
 
                 <div style={{ display:'flex',gap:10 }}>
@@ -133,13 +165,13 @@ export default function AddListing() {
                 </div>
 
                 <div>
-                  <FieldLabel>Prepared at</FieldLabel>
-                  <Input type="time" value={form.preparedAt} onChange={e=>set('preparedAt',e.target.value)} />
+                  <FieldLabel error={errors.preparedAt}>Prepared today at (optional)</FieldLabel>
+                  <Input type="time" value={form.preparedAt} onChange={e=>set('preparedAt',e.target.value)} error={errors.preparedAt} />
                 </div>
 
                 <div>
                   <FieldLabel error={errors.pickupDeadline}>Pickup deadline *</FieldLabel>
-                  <Input type="time" value={form.pickupDeadline} onChange={e=>set('pickupDeadline',e.target.value)} error={errors.pickupDeadline} />
+                  <Input type="datetime-local" value={form.pickupDeadline} onChange={e=>set('pickupDeadline',e.target.value)} error={errors.pickupDeadline} />
                 </div>
 
                 <div style={{ gridColumn:'1/-1' }}>
@@ -150,7 +182,7 @@ export default function AddListing() {
               </div>
 
               <div>
-                <FieldLabel>Notes (optional)</FieldLabel>
+                <FieldLabel error={errors.notes}>Notes (optional)</FieldLabel>
                 <textarea value={form.notes} onChange={e=>set('notes',e.target.value)}
                   placeholder="Container details, special handling, volunteers needed…" rows={3}
                   style={{ width:'100%',padding:'9px 12px',borderRadius:8,border:'1px solid rgba(255,255,255,0.1)',background:'#1a1a1a',color:'#fff',fontSize:13,fontFamily:'inherit',outline:'none',resize:'vertical' }}
@@ -191,8 +223,8 @@ export default function AddListing() {
                 </div>
               </div>
 
-              <Button type="submit" size="lg" style={{ marginTop:4,background:'linear-gradient(135deg,#16a34a,#15803d)',boxShadow:'0 2px 14px rgba(22,163,74,0.3)',width:'100%' }}>
-                📢 Post listing — notify nearby NGOs
+              <Button type="submit" disabled={submitting} size="lg" style={{ marginTop:4,background:'linear-gradient(135deg,#16a34a,#15803d)',boxShadow:'0 2px 14px rgba(22,163,74,0.3)',width:'100%' }}>
+                {submitting ? 'Saving...' : 'Post listing'}
               </Button>
             </CardBody>
           </form>
