@@ -81,49 +81,37 @@ export function useNotifications() {
 }
 
 // ─── AI Spoilage Prediction (client-side with API fallback) ───────────────────
-const BASE_RISK: Record<string, Record<string, number>> = {
-  cooked_meals:    { room_temperature:72, hot_heated:45, refrigerated:28, frozen:5  },
-  bakery:          { room_temperature:30, hot_heated:22, refrigerated:12, frozen:4  },
-  raw_produce:     { room_temperature:22, hot_heated:58, refrigerated:10, frozen:3  },
-  dairy:           { room_temperature:88, hot_heated:96, refrigerated:32, frozen:6  },
-  catering_event:  { room_temperature:65, hot_heated:52, refrigerated:30, frozen:5  },
-  packaged_food:   { room_temperature:8,  hot_heated:15, refrigerated:5,  frozen:2  },
-}
-const TIPS = {
-  high:   ['Prioritise immediately','Alert multiple volunteers','Insulated transport required'],
-  medium: ['Pick up within 2 hours','Single volunteer sufficient','Check container seal'],
-  low:    ['Pickup within 6 hours','Standard transport OK','Monitor temperature'],
-}
-
 export function useSpoilagePrediction() {
   const [prediction, setPrediction] = useState<SpoilagePrediction | null>(null)
   const [loading,    setLoading]    = useState(false)
+  const [error,      setError]      = useState<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const predict = useCallback((input: { foodType: string; storage: string; preparedAt?: string; quantity: number }) => {
     if (!input.foodType || !input.storage) { setPrediction(null); return }
     if (timerRef.current) clearTimeout(timerRef.current)
-    setLoading(true)
+    setLoading(true); setError(null)
 
-    timerRef.current = setTimeout(() => {
-      const base       = BASE_RISK[input.foodType]?.[input.storage] ?? 40
-      let   timeDecay  = 0
-      if (input.preparedAt) {
-        const [h, m]  = input.preparedAt.split(':').map(Number)
-        const elapsed = Math.max(0, new Date().getHours() * 60 + new Date().getMinutes() - (h * 60 + m)) / 60
-        timeDecay     = Math.min(elapsed * 4.5, 22)
+    timerRef.current = setTimeout(async () => {
+      try {
+        const result = await api.post<SpoilagePrediction>('/ai/predict-spoilage', {
+          food_type: input.foodType,
+          storage: input.storage,
+          prepared_at: input.preparedAt,
+          quantity: input.quantity,
+        })
+        setPrediction(result)
+      } catch (err: unknown) {
+        setPrediction(null)
+        setError(err instanceof Error ? err.message : 'Estimate unavailable')
+      } finally {
+        setLoading(false)
       }
-      const batchFactor = input.quantity > 150 ? 6 : input.quantity > 75 ? 3 : 0
-      const risk        = Math.min(Math.round(base + timeDecay + batchFactor), 98)
-      const tier        = risk >= 70 ? 'high' : risk >= 40 ? 'medium' : 'low'
-      const confidence  = Number((0.82 + (input.preparedAt ? 0.08 : 0) + (input.quantity > 0 ? 0.04 : 0)).toFixed(2))
-      setPrediction({ risk, tier, confidence, tips: TIPS[tier as keyof typeof TIPS], features: { base, timeDecay: Math.round(timeDecay), batchFactor } })
-      setLoading(false)
     }, 200)
   }, [])
 
-  const reset = useCallback(() => setPrediction(null), [])
-  return { prediction, loading, predict, reset }
+  const reset = useCallback(() => { setPrediction(null); setError(null) }, [])
+  return { prediction, loading, error, predict, reset }
 }
 
 // ─── Route Optimiser ──────────────────────────────────────────────────────────
@@ -140,14 +128,14 @@ export function useRouteOptimiser() {
       const result = await api.post<RouteResult>('/volunteers/optimise-route', { from, to })
       setRoute(result)
     } catch {
-      // Fallback: client-side calculation
+      // Preserve a useful, but explicitly non-road, estimate if the API cannot
+      // be reached. Do not fabricate turns, traffic, or a road polyline.
       const R    = 6371
       const dLat = (to.lat - from.lat) * Math.PI / 180
       const dLng = (to.lng - from.lng) * Math.PI / 180
       const h    = Math.sin(dLat/2)**2 + Math.cos(from.lat*Math.PI/180)*Math.cos(to.lat*Math.PI/180)*Math.sin(dLng/2)**2
       const dist = R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1-h))
-      const pts  = Array.from({length:10},(_,i)=>({lat:from.lat+(to.lat-from.lat)*(i/9)+(Math.random()-.5)*.004,lng:from.lng+(to.lng-from.lng)*(i/9)+(Math.random()-.5)*.004}))
-      setRoute({ distanceKm:dist.toFixed(1), etaMinutes:Math.round(dist*5.8+3), fuelSavedL:(dist*0.08).toFixed(2), timeSavingPct:35, algorithm:'Local NN-TSP', polyline:pts, steps:[{instruction:`Head to ${to.name??'pickup'}`,distance:`${dist.toFixed(1)} km`,duration:`${Math.round(dist*5.8+3)} min`}] })
+      setRoute({ distanceKm:dist.toFixed(1), etaMinutes:0, fuelSavedL:'0.00', timeSavingPct:0, algorithm:'Geodesic estimate (route API unavailable)', polyline:[from,to], steps:[{instruction:`Direct distance estimate to ${to.name??'pickup'}`,distance:`${dist.toFixed(1)} km`,duration:'Driving ETA unavailable'}] })
     } finally {
       setOptimising(false)
     }

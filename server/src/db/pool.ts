@@ -8,7 +8,11 @@ const pool = new Pool({
   max:              Number(process.env.DB_POOL_MAX) || 10,
   idleTimeoutMillis:    30_000,
   connectionTimeoutMillis: 5_000,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  // Verify database certificates by default. Set this to false only when a
+  // managed provider explicitly documents a self-signed/internal certificate.
+  ssl: process.env.NODE_ENV === 'production'
+    ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' }
+    : false,
 })
 
 pool.on('error', (err) => {
@@ -50,16 +54,25 @@ export async function withTransaction<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const client = await pool.connect()
+  let released = false
   try {
     await client.query('BEGIN')
     const result = await fn(client)
     await client.query('COMMIT')
     return result
   } catch (err) {
-    await client.query('ROLLBACK')
+    try {
+      await client.query('ROLLBACK')
+    } catch (rollbackErr: unknown) {
+      // A client which cannot roll back cannot safely return to the pool.
+      const releaseError = rollbackErr instanceof Error ? rollbackErr : new Error('Database rollback failed')
+      client.release(releaseError)
+      released = true
+      throw err
+    }
     throw err
   } finally {
-    client.release()
+    if (!released) client.release()
   }
 }
 
@@ -67,30 +80,47 @@ export async function withTransaction<T>(
 export async function withSerializableTransaction<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
-  const client = await pool.connect()
-  let retries = 3
-  while (retries > 0) {
+  const maxAttempts = 3
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const client = await pool.connect()
+    let began = false
+    let releaseError: Error | undefined
+
     try {
       await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE')
+      began = true
       const result = await fn(client)
       await client.query('COMMIT')
       return result
     } catch (err: unknown) {
-      await client.query('ROLLBACK')
-      // Retry on serialization failure
-      const pgErr = err as { code?: string }
-      if (pgErr.code === '40001' && retries > 1) {
-        retries--
-        logger.warn(`Serialization conflict, retrying (${retries} left)`)
-        continue
+      if (began) {
+        try {
+          await client.query('ROLLBACK')
+        } catch (rollbackErr: unknown) {
+          // Do not return a client whose transaction state could not be reset.
+          releaseError = rollbackErr instanceof Error ? rollbackErr : new Error('Database rollback failed')
+          logger.error('Serializable transaction rollback failed', { error: releaseError.message })
+        }
       }
-      throw err
+
+      const pgErr = err as { code?: string }
+      if (pgErr.code !== '40001' || attempt === maxAttempts) {
+        throw err
+      }
+
+      logger.warn(`Serialization conflict, retrying (${maxAttempts - attempt} left)`)
     } finally {
-      if (retries === 0) client.release()
+      client.release(releaseError)
     }
+
+    // The client has been released before yielding to avoid holding a pool slot
+    // between retries.
+    await new Promise<void>(resolve => setTimeout(resolve, attempt * 25))
   }
-  client.release()
-  throw new Error('Transaction failed after retries')
+
+  // The loop either returns a committed result or throws the original error.
+  throw new Error('Unreachable transaction state')
 }
 
 export const db = { query, queryOne, withTransaction, withSerializableTransaction }

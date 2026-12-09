@@ -5,6 +5,13 @@
   "scripts": {
     "dev": "npm run build && node dist/index.js",
     "build": "tsc",
+    "test": "npm run test:pool && npm run test:qr && npm run test:jwt && npm run test:route && npm run test:spoilage",
+    "test:pool": "tsx --test test/pool.test.ts",
+    "test:qr": "tsx --test test/qr.test.ts",
+    "test:jwt": "tsx --test test/jwt.test.ts",
+    "test:e2e": "tsx --test test/e2e.workflow.test.ts",
+    "test:route": "tsx --test test/route.test.ts",
+    "test:spoilage": "tsx --test test/spoilage.test.ts",
     "start": "node dist/index.js",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts"

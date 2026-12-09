@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express'
 import { z } from 'zod'
 import { SpoilageService } from '../services/spoilage'
+import { ok } from '../utils/response'
 
 const router = Router()
 
@@ -10,11 +11,34 @@ const DescribeSchema = z.object({
   storage: z.enum(['room_temperature','refrigerated','hot_heated','frozen']),
   quantity: z.number().positive(),
   unit: z.string().optional(),
-  prepared_at: z.string().optional(),
+  prepared_at: z.string().datetime().optional(),
   pickup_deadline: z.string().optional(),
   pickup_lat: z.number().optional(),
   pickup_lng: z.number().optional(),
   notes: z.string().optional(),
+})
+
+const SpoilageSchema = DescribeSchema.pick({
+  food_type: true,
+  storage: true,
+  quantity: true,
+  prepared_at: true,
+})
+
+// The form uses this endpoint so it cannot show a separate simulated score.
+router.post('/predict-spoilage', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = SpoilageSchema.parse(req.body)
+    const prediction = await SpoilageService.predict({
+      foodType: body.food_type,
+      storage: body.storage,
+      preparedAt: body.prepared_at ? new Date(body.prepared_at) : undefined,
+      quantity: body.quantity,
+    })
+    ok(res, prediction)
+  } catch (err) {
+    next(err)
+  }
 })
 
 // POST /api/ai/describe

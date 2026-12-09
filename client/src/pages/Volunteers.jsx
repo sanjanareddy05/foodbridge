@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useApp } from '../context/AppContext.jsx'
-import { useRouteOptimiser } from '../hooks/useAI.js'
+import { useRouteOptimiser } from '../hooks'
 import { api, tokens } from '../lib/api'
 import { Card, CardHeader, CardBody, Button, Badge, EmptyState, Spinner, SectionTitle } from '../components/ui/index.jsx'
 import { vehicleIcon } from '../utils/helpers'
@@ -12,10 +12,23 @@ const V_STATUS = {
 }
 
 export default function Volunteers() {
-  const { state } = useApp()
+  const { state, showToast } = useApp()
   const [volunteers, setVolunteers] = useState(state.volunteers)
   const { route, optimising, optimise, reset } = useRouteOptimiser()
   const [selected, setSelected] = useState(null)
+  const routeBounds = route?.polyline?.length ? route.polyline.reduce((bounds, point) => ({
+    minLat: Math.min(bounds.minLat, point.lat), maxLat: Math.max(bounds.maxLat, point.lat),
+    minLng: Math.min(bounds.minLng, point.lng), maxLng: Math.max(bounds.maxLng, point.lng),
+  }), { minLat: Infinity, maxLat: -Infinity, minLng: Infinity, maxLng: -Infinity }) : null
+  const routePoint = (point) => {
+    if (!routeBounds) return { x: 150, y: 75 }
+    const lngSpan = Math.max(routeBounds.maxLng - routeBounds.minLng, 0.001)
+    const latSpan = Math.max(routeBounds.maxLat - routeBounds.minLat, 0.001)
+    return {
+      x: 20 + ((point.lng - routeBounds.minLng) / lngSpan) * 260,
+      y: 135 - ((point.lat - routeBounds.minLat) / latSpan) * 120,
+    }
+  }
 
   useEffect(() => {
     if (!tokens.access) return
@@ -33,10 +46,25 @@ export default function Volunteers() {
   }, [])
 
   const handleOptimise = (vol) => {
+    const from = { lat: Number(vol.last_location_lat), lng: Number(vol.last_location_lng), name: vol.name }
+    const availableListings = state.listings.filter(listing => listing.status === 'available' && listing.location)
+    if (!Number.isFinite(from.lat) || !Number.isFinite(from.lng)) {
+      showToast(`${vol.name} has not shared a current location`, 'error')
+      return
+    }
+    if (!availableListings.length) {
+      showToast('No available pickup locations to route to', 'error')
+      return
+    }
+    const pickup = availableListings.reduce((nearest, listing) => {
+      const distance = Math.hypot(listing.location.lat - from.lat, listing.location.lng - from.lng)
+      const nearestDistance = Math.hypot(nearest.location.lat - from.lat, nearest.location.lng - from.lng)
+      return distance < nearestDistance ? listing : nearest
+    })
     setSelected(vol.id)
     optimise(
-      { lat: 23.2599, lng: 77.4126 },
-      { lat: 23.2720, lng: 77.4320, name: 'Spice Route Restaurant' }
+      from,
+      { lat: pickup.location.lat, lng: pickup.location.lng, name: pickup.source }
     )
   }
 
@@ -153,23 +181,19 @@ export default function Volunteers() {
             <CardBody>
               {/* Mini map SVG */}
               <svg viewBox="0 0 300 150" style={{ width:'100%', height:150, background:'#0d0d0d', borderRadius:10, marginBottom:14, display:'block' }}>
-                <line x1="0" y1="75" x2="300" y2="75" stroke="#181818" strokeWidth="12"/>
-                <line x1="150" y1="0" x2="150" y2="150" stroke="#181818" strokeWidth="12"/>
                 <polyline
-                  points={route.polyline.map((p, i) => {
-                    const x = ((p.lng - 77.40) / 0.055) * 260 + 20
-                    const y = 150 - ((p.lat - 23.24) / 0.055) * 130 - 5
-                    return `${Math.max(5,Math.min(295,x))},${Math.max(5,Math.min(145,y))}`
+                  points={route.polyline.map(point => {
+                    const { x, y } = routePoint(point)
+                    return `${x},${y}`
                   }).join(' ')}
-                  stroke="#16a34a" strokeWidth="2.5" fill="none" strokeDasharray="5,3"
+                  stroke="#16a34a" strokeWidth="2.5" fill="none"
                 />
-                <circle cx="55" cy="115" r="10" fill="#16a34a"/>
+                {(() => { const point = routePoint(route.polyline[0]); return <circle cx={point.x} cy={point.y} r="7" fill="#3b82f6" /> })()}
                 <text x="55" y="119" textAnchor="middle" fontSize="9" fill="white">★</text>
                 <text x="55" y="132" textAnchor="middle" fontSize="7" fill="rgba(255,255,255,0.4)" fontFamily="system-ui">NGO</text>
-                <circle cx="235" cy="38" r="10" fill="#ef4444"/>
+                {(() => { const point = routePoint(route.polyline[route.polyline.length - 1]); return <circle cx={point.x} cy={point.y} r="7" fill="#ef4444" /> })()}
                 <text x="235" y="42" textAnchor="middle" fontSize="9" fill="white">📍</text>
                 <text x="235" y="55" textAnchor="middle" fontSize="7" fill="rgba(255,255,255,0.4)" fontFamily="system-ui">Pickup</text>
-                <circle cx="148" cy="78" r="8" fill="#3b82f6"/>
                 <text x="148" y="82" textAnchor="middle" fontSize="8" fill="white">🛵</text>
               </svg>
 

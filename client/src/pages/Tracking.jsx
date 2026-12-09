@@ -111,6 +111,7 @@ export default function Tracking() {
       {/* Active pickup cards */}
       {active.map(l => {
         const step = getStep(l)
+        const canVerifyPickup = user?.role === 'admin' || l.assignedVolunteerUserId === user?.id
         return (
           <Card key={l.id}>
             <CardHeader>
@@ -121,8 +122,8 @@ export default function Tracking() {
                 </div>
               </div>
               <div style={{ display:'flex',gap:8 }}>
-                {(user?.role === 'volunteer' || user?.role === 'admin') && <Button variant="ghost" size="sm" onClick={() => setQrTarget(l)}>📱 QR Verify</Button>}
-                {(user?.role === 'volunteer' || user?.role === 'admin') && l.qrVerified && l.status !== 'delivered' && (
+                {canVerifyPickup && <Button variant="ghost" size="sm" onClick={() => setQrTarget(l)}>📱 QR Verify</Button>}
+                {canVerifyPickup && l.qrVerified && l.status !== 'delivered' && (
                   <Button
   size="sm"
   onClick={() => setQrTarget(l)}

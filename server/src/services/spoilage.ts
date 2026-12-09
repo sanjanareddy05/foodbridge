@@ -1,103 +1,74 @@
-import logger from '../utils/logger'
-
-// ─── Feature weights (in production: loaded from trained model artifact) ───────
+/**
+ * A transparent triage estimate, not a food-safety certification or an AI
+ * probability. We keep each input contribution visible to callers.
+ */
 const BASE_RISK: Record<string, Record<string, number>> = {
-  cooked_meals:    { room_temperature: 72, hot_heated: 45, refrigerated: 28, frozen: 5  },
-  bakery:          { room_temperature: 30, hot_heated: 22, refrigerated: 12, frozen: 4  },
-  raw_produce:     { room_temperature: 22, hot_heated: 58, refrigerated: 10, frozen: 3  },
-  dairy:           { room_temperature: 88, hot_heated: 96, refrigerated: 32, frozen: 6  },
-  catering_event:  { room_temperature: 65, hot_heated: 52, refrigerated: 30, frozen: 5  },
-  packaged_food:   { room_temperature: 8,  hot_heated: 15, refrigerated: 5,  frozen: 2  },
+  cooked_meals: { room_temperature: 45, hot_heated: 20, refrigerated: 10, frozen: 1 },
+  bakery: { room_temperature: 20, hot_heated: 15, refrigerated: 8, frozen: 1 },
+  raw_produce: { room_temperature: 12, hot_heated: 20, refrigerated: 6, frozen: 1 },
+  dairy: { room_temperature: 55, hot_heated: 65, refrigerated: 12, frozen: 1 },
+  catering_event: { room_temperature: 40, hot_heated: 25, refrigerated: 10, frozen: 1 },
+  packaged_food: { room_temperature: 5, hot_heated: 8, refrigerated: 3, frozen: 1 },
 }
 
-const TIPS: Record<string, string[]> = {
-  high:   ['Prioritise immediately', 'Alert multiple volunteers', 'Insulated transport required'],
-  medium: ['Pickup within 2 hours', 'Single volunteer sufficient', 'Check container seal'],
-  low:    ['Pickup within 6 hours', 'Standard transport OK', 'Monitor temperature'],
+const HOURLY_INCREASE: Record<string, Record<string, number>> = {
+  cooked_meals: { room_temperature: 7, hot_heated: 3, refrigerated: 0.8, frozen: 0.1 },
+  bakery: { room_temperature: 2, hot_heated: 1.5, refrigerated: 0.4, frozen: 0.1 },
+  raw_produce: { room_temperature: 2, hot_heated: 3, refrigerated: 0.5, frozen: 0.1 },
+  dairy: { room_temperature: 9, hot_heated: 8, refrigerated: 1, frozen: 0.1 },
+  catering_event: { room_temperature: 6, hot_heated: 3, refrigerated: 0.8, frozen: 0.1 },
+  packaged_food: { room_temperature: 0.5, hot_heated: 1, refrigerated: 0.2, frozen: 0.05 },
 }
 
-interface PredictInput {
-  foodType:   string
-  storage:    string
+const TIPS: Record<'high' | 'medium' | 'low', string[]> = {
+  high: ['Prioritise pickup immediately', 'Use insulated transport where appropriate', 'Check food condition before distribution'],
+  medium: ['Arrange pickup soon', 'Keep the stated storage condition during transport', 'Check containers are sealed'],
+  low: ['Maintain the stated storage condition', 'Confirm food condition at handover'],
+}
+
+export interface SpoilageInput {
+  foodType: string
+  storage: string
   preparedAt?: Date
-  quantity:   number
+  quantity: number
 }
 
-interface PredictOutput {
-  risk:       number   // 0–100
-  tier:       'high' | 'medium' | 'low'
-  confidence: number   // 0–1
-  tips:       string[]
-  features: {
-    base:         number
-    timeDecay:    number
-    batchFactor:  number
-  }
+export interface SpoilagePrediction {
+  risk: number
+  tier: 'high' | 'medium' | 'low'
+  /** Data completeness, not a statistical model-confidence claim. */
+  confidence: number
+  tips: string[]
+  features: { base: number; timeDecay: number; batchFactor: number }
+  method: 'rule-based'
+  assumptions: string[]
 }
 
 export class SpoilageService {
-  /**
-   * Predict spoilage risk.
-   *
-   * In production this POSTs to a Python FastAPI ML service:
-   *   POST /predict { food_type, storage, elapsed_hours, quantity_kg }
-   *   → { risk, confidence, shap_values }
-   *
-   * Here we implement the same logic as a TypeScript approximation.
-   */
-  static async predict(input: PredictInput): Promise<PredictOutput> {
-    try {
-      // In production: call ML microservice
-      if (process.env.ML_SERVICE_URL && process.env.NODE_ENV === 'production') {
-        return await SpoilageService.callMLService(input)
-      }
-      return SpoilageService.localPredict(input)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown error'
-      logger.warn('ML service unavailable, falling back to local model', { error: msg })
-      return SpoilageService.localPredict(input)
+  static async predict(input: SpoilageInput): Promise<SpoilagePrediction> {
+    const base = BASE_RISK[input.foodType]?.[input.storage] ?? 25
+    const elapsedHours = input.preparedAt
+      ? Math.max(0, (Date.now() - input.preparedAt.getTime()) / 3_600_000)
+      : 0
+    const hourlyIncrease = HOURLY_INCREASE[input.foodType]?.[input.storage] ?? 2
+    // Quantity alone does not tell us anything reliable about temperature or handling.
+    const timeDecay = Math.min(elapsedHours * hourlyIncrease, 80)
+    const risk = Math.min(100, Math.round(base + timeDecay))
+    const tier = risk >= 70 ? 'high' : risk >= 35 ? 'medium' : 'low'
+    const assumptions = [
+      'This is a rule-based triage estimate, not a food-safety clearance.',
+      'Storage condition is self-reported; no temperature log was provided.',
+      input.preparedAt
+        ? `Preparation time indicates approximately ${elapsedHours.toFixed(1)} hours of elapsed time.`
+        : 'Preparation time was not supplied, so elapsed-time risk is not included.',
+    ]
+
+    return {
+      risk, tier, tips: TIPS[tier],
+      confidence: Number((input.preparedAt ? 0.8 : 0.55).toFixed(2)),
+      features: { base, timeDecay: Math.round(timeDecay), batchFactor: 0 },
+      method: 'rule-based',
+      assumptions,
     }
-  }
-
-  private static localPredict(input: PredictInput): PredictOutput {
-    const { foodType, storage, preparedAt, quantity } = input
-
-    const base       = BASE_RISK[foodType]?.[storage] ?? 40
-    const timeDecay  = SpoilageService.calcTimeDecay(preparedAt)
-    const batchFactor= quantity > 150 ? 6 : quantity > 75 ? 3 : 0
-
-    const risk       = Math.min(Math.round(base + timeDecay + batchFactor), 98)
-    const tier       = risk >= 70 ? 'high' : risk >= 40 ? 'medium' : 'low'
-    // Confidence increases with more features filled in
-    const confidence = Number((0.82 + (preparedAt ? 0.08 : 0) + (quantity > 0 ? 0.04 : 0)).toFixed(2))
-
-    return { risk, tier, confidence, tips: TIPS[tier], features: { base, timeDecay: Math.round(timeDecay), batchFactor } }
-  }
-
-  private static calcTimeDecay(preparedAt?: Date): number {
-    if (!preparedAt) return 0
-    const elapsedHours = (Date.now() - preparedAt.getTime()) / 3_600_000
-    return Math.min(elapsedHours * 4.5, 22)
-  }
-
-  private static async callMLService(input: PredictInput): Promise<PredictOutput> {
-    const res = await fetch(`${process.env.ML_SERVICE_URL}/predict`, {
-      method:  'POST',
-      headers: {
-        'Content-Type':  'application/json',
-        'X-API-Key':     process.env.ML_API_KEY!,
-      },
-      body: JSON.stringify({
-        food_type:     input.foodType,
-        storage:       input.storage,
-        elapsed_hours: input.preparedAt
-          ? (Date.now() - input.preparedAt.getTime()) / 3_600_000
-          : null,
-        quantity_kg: input.quantity,
-      }),
-      signal: AbortSignal.timeout(3000),
-    })
-    if (!res.ok) throw new Error(`ML service returned ${res.status}`)
-    return res.json() as Promise<PredictOutput>
   }
 }

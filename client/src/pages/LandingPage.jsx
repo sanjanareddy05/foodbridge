@@ -43,7 +43,7 @@ export default function LandingPage() {
               Rescue food before it becomes waste — and turn generosity into measurable impact.
             </h1>
             <p style={{ fontSize: 16, color:'rgba(255,255,255,0.68)', maxWidth: 680, lineHeight: 1.7, marginBottom: 20 }}>
-              FoodBridge connects surplus food donors with nearby NGOs and volunteer teams through real-time matching, AI spoilage predictions, and transparent impact reporting.
+              FoodBridge connects surplus food donors with nearby NGOs and volunteer teams through real-time matching, explainable spoilage-risk estimates, and transparent impact reporting.
             </p>
             <div style={{ display:'flex', gap: 12, flexWrap:'wrap' }}>
               <Button size="lg" onClick={() => navigate('/auth')}>Create a free workspace</Button>

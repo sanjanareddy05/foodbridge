@@ -11,6 +11,7 @@ function AcceptModal({ listing, onClose }) {
   const { state, dispatch, showToast } = useApp()
   const { accept } = useListingActions()
   const [vid, setVid] = useState('')
+  const [pickupCode, setPickupCode] = useState('')
   const [suggestions, setSuggestions] = useState([])
   const [suggestLoading, setSuggestLoading] = useState(false)
   const avail = state.volunteers.filter(v => v.status === 'active')
@@ -19,9 +20,10 @@ function AcceptModal({ listing, onClose }) {
   const confirm = () => {
     if (!vid) return
     if (accept && tokens.access && isPersistedListing) {
-      accept(listing.id, vid).then(() => {
+      accept(listing.id, vid).then(result => {
         showToast(`${listing.name} assigned`, 'success')
-        onClose()
+        if (result?.pickupCode) setPickupCode(result.pickupCode)
+        else onClose()
       }).catch(e => {
         showToast('Failed to accept pickup', 'error')
         console.error(e)
@@ -37,6 +39,18 @@ function AcceptModal({ listing, onClose }) {
   return (
     <div style={{ position:'fixed',inset:0,background:'rgba(0,0,0,0.72)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:500,backdropFilter:'blur(5px)' }} onClick={onClose}>
       <div style={{ background:'#141414',border:'1px solid rgba(255,255,255,0.1)',borderRadius:16,padding:'1.75rem',width:420,maxWidth:'92vw',animation:'fade-in 0.2s ease' }} onClick={e=>e.stopPropagation()}>
+        {pickupCode ? (
+          <>
+            <div style={{ fontSize:17,fontWeight:700,color:'#fff',marginBottom:8 }}>Pickup code created</div>
+            <p style={{ fontSize:13,color:'rgba(255,255,255,0.55)',lineHeight:1.55,margin:'0 0 14px' }}>
+              Share this code securely with the assigned volunteer for pickup verification. It is shown only now and becomes invalid after verification or the pickup deadline.
+            </p>
+            <div style={{ fontFamily:'monospace',fontSize:14,wordBreak:'break-all',background:'#0a2412',border:'1px solid rgba(74,222,128,0.35)',borderRadius:9,padding:'12px',color:'#bbf7d0',marginBottom:18 }}>
+              {pickupCode}
+            </div>
+            <Button onClick={onClose} style={{ width:'100%' }}>Done</Button>
+          </>
+        ) : <>
         <div style={{ fontSize:17,fontWeight:700,color:'#fff',marginBottom:4 }}>Coordinate pickup</div>
         <div style={{ fontSize:13,color:'rgba(255,255,255,0.4)',marginBottom:20 }}>Assign an available volunteer to collect this listing</div>
 
@@ -101,6 +115,7 @@ function AcceptModal({ listing, onClose }) {
           <Button variant="ghost" onClick={onClose} style={{ flex:1 }}>Cancel</Button>
           <Button onClick={confirm} disabled={!vid} style={{ flex:2 }}>Confirm pickup</Button>
         </div>
+        </>}
       </div>
     </div>
   )

@@ -24,7 +24,7 @@ router.post('/', authenticate, requireRole('ngo', 'admin'), async (req: Request,
     let lat = body.pickup_lat
     let lng = body.pickup_lng
 
-    if (!lat || !lng) {
+    if (lat == null || lng == null) {
       if (body.listingId) {
         const listing = await db.queryOne('SELECT pickup_lat, pickup_lng, quantity, storage FROM listings WHERE id = $1', [body.listingId])
         if (!listing) throw new ValidationError('Listing not found')
@@ -35,16 +35,33 @@ router.post('/', authenticate, requireRole('ngo', 'admin'), async (req: Request,
       }
     }
 
-    // find available volunteers with location, compute distance in meters
+    // Use PostGIS geography calculations so matching uses real great-circle
+    // distances and honours the requested radius.
     const rows = await db.query(
       `SELECT vp.id, vp.vehicle, vp.rating, vp.total_deliveries, vp.kg_delivered, vp.is_available, vp.last_location_lat, vp.last_location_lng, u.id AS user_id, u.name, u.phone,
-              earth_distance(ll_to_earth($1, $2), ll_to_earth(vp.last_location_lat, vp.last_location_lng)) AS meters
+              ST_DistanceSphere(
+                ST_MakePoint($2, $1),
+                ST_MakePoint(vp.last_location_lng, vp.last_location_lat)
+              ) AS meters
        FROM volunteer_profiles vp
        JOIN users u ON u.id = vp.user_id
-       WHERE vp.is_available = true AND vp.last_location_lat IS NOT NULL AND vp.last_location_lng IS NOT NULL
+       WHERE vp.is_available = true
+         AND vp.last_location_lat IS NOT NULL
+         AND vp.last_location_lng IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM pickups p
+           WHERE p.volunteer_id = vp.id
+             AND p.delivered_at IS NULL
+             AND p.current_step <> 'delivered'
+         )
+         AND ST_DWithin(
+           ST_SetSRID(ST_MakePoint(vp.last_location_lng, vp.last_location_lat), 4326)::geography,
+           ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography,
+           $3 * 1000
+         )
        ORDER BY meters ASC
-       LIMIT $3`,
-      [lat, lng, body.limit]
+       LIMIT $4`,
+      [lat, lng, body.radius, body.limit]
     )
 
     const speeds: Record<string, number> = { car: 40, van: 35, scooter: 25, bicycle: 12 }

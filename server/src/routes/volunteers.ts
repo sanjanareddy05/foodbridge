@@ -80,8 +80,8 @@ router.put('/location', authenticate, requireRole('volunteer'), async (req: Requ
 router.post('/optimise-route', authenticate, requireRole('volunteer', 'ngo', 'admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { from, to } = z.object({
-      from: z.object({ lat: z.number(), lng: z.number(), name: z.string().optional() }),
-      to:   z.object({ lat: z.number(), lng: z.number(), name: z.string().optional() }),
+      from: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), name: z.string().optional() }),
+      to:   z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), name: z.string().optional() }),
     }).parse(req.body)
 
     const route = await RouteService.optimise(from, to)

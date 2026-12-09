@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useApp } from '../context/AppContext.jsx'
 import { api } from '../lib/api'
-import { useSpoilagePrediction } from '../hooks/useAI.js'
+import { useSpoilagePrediction } from '../hooks'
 import { Card, CardHeader, CardBody, Button, Input, Select, FieldLabel, Spinner, SpoilageBar } from '../components/ui/index.jsx'
 import { spoilageColor } from '../utils/helpers'
 import { FOOD_TYPES, STORAGE_CONDITIONS, FOOD_EMOJIS } from '../data/mockData'
@@ -20,7 +20,7 @@ function preparedDate(time) {
 export default function AddListing() {
   const { refreshListings, showToast } = useApp()
   const [submitting, setSubmitting] = useState(false)
-  const { prediction, loading, predict, reset } = useSpoilagePrediction()
+  const { prediction, loading, error: predictionError, predict, reset } = useSpoilagePrediction()
   const [form, setForm]     = useState(BLANK)
   const [errors, setErrors] = useState({})
   const [done, setDone]     = useState(false)
@@ -34,7 +34,12 @@ export default function AddListing() {
 
   useEffect(() => {
     if (form.type || form.storage) {
-      predict({ foodType: form.type, storage: form.storage, preparedAt: form.preparedAt, quantity: Number(form.quantity) })
+      predict({
+        foodType: FOOD[form.type],
+        storage: STORAGE[form.storage],
+        preparedAt: preparedDate(form.preparedAt)?.toISOString(),
+        quantity: Number(form.quantity),
+      })
     } else {
       reset()
     }
@@ -101,7 +106,7 @@ export default function AddListing() {
             <div style={{ fontSize:15,fontWeight:700,color:'#fff' }}>Add surplus food listing</div>
             <div style={{ fontSize:12,color:'rgba(255,255,255,0.38)',marginTop:3 }}>Save a donation for nearby NGOs</div>
           </div>
-          <span style={{ fontSize:11,padding:'3px 10px',borderRadius:9999,background:'rgba(34,197,94,0.1)',color:'#4ade80',fontWeight:600 }}>🧠 AI scoring active</span>
+          <span style={{ fontSize:11,padding:'3px 10px',borderRadius:9999,background:'rgba(34,197,94,0.1)',color:'#4ade80',fontWeight:600 }}>Explainable risk estimate</span>
         </CardHeader>
 
         {done ? (
@@ -199,7 +204,7 @@ export default function AddListing() {
                           storage: form.storage,
                           quantity: Number(form.quantity) || 0,
                           unit: form.unit,
-                          prepared_at: form.preparedAt || undefined,
+                          prepared_at: preparedDate(form.preparedAt)?.toISOString(),
                           pickup_deadline: form.pickupDeadline || undefined,
                           pickup_lat: undefined,
                           pickup_lng: undefined,
@@ -231,7 +236,7 @@ export default function AddListing() {
         )}
       </Card>
 
-      {/* ── AI Panel ── */}
+      {/* ── Spoilage estimate panel ── */}
       <div style={{ display:'flex',flexDirection:'column',gap:12,position:'sticky',top:72 }}>
 
         <Card>
@@ -239,7 +244,7 @@ export default function AddListing() {
             <div style={{ display:'flex',gap:8,alignItems:'center' }}>
               <span style={{ fontSize:20 }}>🧠</span>
               <div>
-                <div style={{ fontSize:13,fontWeight:700,color:'#fff' }}>AI Spoilage Prediction</div>
+                <div style={{ fontSize:13,fontWeight:700,color:'#fff' }}>Spoilage-risk estimate</div>
                 <div style={{ fontSize:11,color:'rgba(255,255,255,0.32)' }}>Updates as you fill the form</div>
               </div>
             </div>
@@ -247,12 +252,16 @@ export default function AddListing() {
           <CardBody>
             {!form.type && !form.storage ? (
               <div style={{ textAlign:'center',padding:'2rem 1rem',color:'rgba(255,255,255,0.22)',fontSize:13 }}>
-                Select food type and storage condition to run prediction
+                Select food type and storage condition to calculate an estimate
               </div>
             ) : loading ? (
               <div style={{ display:'flex',flexDirection:'column',alignItems:'center',gap:12,padding:'2rem' }}>
                 <Spinner size={32} />
-                <span style={{ fontSize:12,color:'rgba(255,255,255,0.32)' }}>Running model…</span>
+                <span style={{ fontSize:12,color:'rgba(255,255,255,0.32)' }}>Calculating estimate…</span>
+              </div>
+            ) : predictionError ? (
+              <div style={{ textAlign:'center',padding:'2rem 1rem',color:'rgba(255,255,255,0.35)',fontSize:13 }}>
+                Estimate unavailable. The listing can still be saved and will be scored by the server.
               </div>
             ) : prediction ? (
               <>
@@ -265,18 +274,17 @@ export default function AddListing() {
 
                 {/* Feature breakdown */}
                 <div style={{ background:'#1a1a1a',borderRadius:9,padding:'10px 12px',marginBottom:12 }}>
-                  <div style={{ fontSize:11,fontWeight:500,letterSpacing:'0.06em',textTransform:'uppercase',color:'rgba(255,255,255,0.28)',marginBottom:8 }}>Feature breakdown</div>
+                  <div style={{ fontSize:11,fontWeight:500,letterSpacing:'0.06em',textTransform:'uppercase',color:'rgba(255,255,255,0.28)',marginBottom:8 }}>How this estimate was calculated</div>
                   {[
                     ['Base risk (type × storage)', `+${prediction.features.base}%`],
                     ['Time since preparation',      `+${prediction.features.timeDecay}%`],
-                    ['Batch size factor',            `+${prediction.features.batchFactor}%`],
                   ].map(([l,v],i)=>(
                     <div key={i} style={{ display:'flex',justifyContent:'space-between',fontSize:12,color:'rgba(255,255,255,0.45)',marginBottom:4 }}>
                       <span>{l}</span><span style={{ color:'#fff',fontWeight:600 }}>{v}</span>
                     </div>
                   ))}
                   <div style={{ borderTop:'1px solid rgba(255,255,255,0.07)',paddingTop:6,marginTop:4,display:'flex',justifyContent:'space-between',fontSize:12 }}>
-                    <span style={{ color:'rgba(255,255,255,0.35)' }}>Model confidence</span>
+                    <span style={{ color:'rgba(255,255,255,0.35)' }}>Input completeness</span>
                     <span style={{ color:'#4ade80',fontWeight:700 }}>{(prediction.confidence*100).toFixed(0)}%</span>
                   </div>
                 </div>
@@ -289,6 +297,9 @@ export default function AddListing() {
                     <span style={{ fontSize:12,color:'rgba(255,255,255,0.55)',lineHeight:1.5 }}>{tip}</span>
                   </div>
                 ))}
+                <div style={{ marginTop:12,fontSize:11,color:'rgba(255,255,255,0.32)',lineHeight:1.5 }}>
+                  {prediction.assumptions[2]}
+                </div>
               </>
             ) : null}
           </CardBody>
@@ -303,9 +314,9 @@ export default function AddListing() {
         </div>
 
         <div style={{ background:'rgba(34,197,94,0.06)',border:'1px solid rgba(34,197,94,0.14)',borderRadius:12,padding:'13px 14px' }}>
-          <div style={{ fontSize:12,fontWeight:600,color:'#4ade80',marginBottom:5 }}>How AI scoring works</div>
+          <div style={{ fontSize:12,fontWeight:600,color:'#4ade80',marginBottom:5 }}>About this estimate</div>
           <div style={{ fontSize:12,color:'rgba(255,255,255,0.38)',lineHeight:1.65 }}>
-            The model uses food type, storage condition, elapsed time, and batch size to estimate spoilage probability. High-risk listings auto-prioritise in the NGO feed and trigger immediate alerts.
+            This rule-based triage estimate uses food type, stated storage condition, and elapsed preparation time. It is not a food-safety clearance and cannot replace temperature records or an on-site food-condition check.
           </div>
         </div>
       </div>

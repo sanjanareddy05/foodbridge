@@ -79,7 +79,7 @@ export function SpoilageBar({ risk, showLabel=true, height=5 }) {
     <div>
       {showLabel && (
         <div style={{ display:'flex',justifyContent:'space-between',marginBottom:4 }}>
-          <span style={{ fontSize:11,color:'rgba(255,255,255,0.3)' }}>AI spoilage risk</span>
+          <span style={{ fontSize:11,color:'rgba(255,255,255,0.3)' }}>Spoilage-risk estimate</span>
           <span style={{ fontSize:11,fontWeight:700,color }}>{risk}%</span>
         </div>
       )}

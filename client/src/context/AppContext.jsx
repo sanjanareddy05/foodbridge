@@ -108,6 +108,7 @@ function mapListing(row) {
 
     assignedVolunteer: row.volunteer_name,
     assignedVolunteerId: row.volunteer_id,
+    assignedVolunteerUserId: row.volunteer_user_id,
     assignedNgo: row.assigned_ngo_id,
 
     qrCode: row.qr_code,

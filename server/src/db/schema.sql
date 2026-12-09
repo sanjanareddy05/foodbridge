@@ -134,6 +134,12 @@ CREATE INDEX idx_listings_donor    ON listings(donor_id);
 CREATE INDEX idx_listings_ngo      ON listings(assigned_ngo_id);
 CREATE INDEX idx_listings_deadline ON listings(pickup_deadline);
 CREATE INDEX idx_listings_location ON listings(pickup_lat, pickup_lng);
+CREATE INDEX idx_listings_pickup_geography ON listings
+  USING GIST ((ST_SetSRID(ST_MakePoint(pickup_lng, pickup_lat), 4326)::geography));
+
+CREATE INDEX idx_volunteer_location_geography ON volunteer_profiles
+  USING GIST ((ST_SetSRID(ST_MakePoint(last_location_lng, last_location_lat), 4326)::geography))
+  WHERE last_location_lat IS NOT NULL AND last_location_lng IS NOT NULL;
 
 -- Partial index for active listings (most common query)
 CREATE INDEX idx_listings_available ON listings(created_at DESC)
@@ -159,6 +165,8 @@ CREATE TABLE pickups (
 CREATE INDEX idx_pickups_listing   ON pickups(listing_id);
 CREATE INDEX idx_pickups_volunteer ON pickups(volunteer_id);
 CREATE INDEX idx_pickups_ngo       ON pickups(ngo_id);
+CREATE UNIQUE INDEX idx_pickups_one_active_volunteer ON pickups(volunteer_id)
+  WHERE delivered_at IS NULL AND current_step <> 'delivered';
 
 -- ─── PICKUP EVENTS (audit trail) ─────────────────────────────────────────────
 CREATE TABLE pickup_events (

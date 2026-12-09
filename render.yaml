@@ -3,8 +3,8 @@ services:
     name: foodbridge-api
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build --workspace server
-    startCommand: npm run start --workspace server
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
     rootDir: server
     envVars:
       - key: NODE_ENV

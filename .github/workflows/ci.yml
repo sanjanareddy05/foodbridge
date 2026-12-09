@@ -29,5 +29,5 @@ jobs:
       - name: Build server
         run: npm run build --workspace server
 
-      - name: Run server tests (tsc)
-        run: npm run build --workspace server
+      - name: Run server tests
+        run: npm run test --workspace server

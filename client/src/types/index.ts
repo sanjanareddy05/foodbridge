@@ -110,6 +110,8 @@ export interface SpoilagePrediction {
     timeDecay:   number
     batchFactor: number
   }
+  method: 'rule-based'
+  assumptions: string[]
 }
 
 export interface RouteResult {

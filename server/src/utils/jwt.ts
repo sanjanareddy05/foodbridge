@@ -29,30 +29,25 @@ export function generateRefreshToken(): string {
   return crypto.randomBytes(64).toString('hex')
 }
 
-// ─── QR Code generation ───────────────────────────────────────────────────────
-export function generateQRCode(listingId: string): string {
-  const timestamp = Date.now().toString(36).toUpperCase()
-  const hash = crypto
-    .createHmac('sha256', process.env.JWT_SECRET!)
-    .update(`${listingId}-${timestamp}`)
-    .digest('hex')
-    .slice(0, 8)
-    .toUpperCase()
-  return `FB-${listingId.slice(0, 6).toUpperCase()}-${timestamp}-${hash}`
+/** Store only a digest so a database disclosure cannot be used as a session. */
+export function hashRefreshToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('base64url')
 }
 
-export function verifyQRCode(code: string, listingId: string): boolean {
-  const parts = code.split('-')
-  if (parts.length !== 4) return false
-  const [, , timestamp, hash] = parts
-  const expected = crypto
-    .createHmac('sha256', process.env.JWT_SECRET!)
-    .update(`${listingId}-${timestamp}`)
-    .digest('hex')
-    .slice(0, 8)
-    .toUpperCase()
-  return crypto.timingSafeEqual(
-    Buffer.from(hash),
-    Buffer.from(expected)
-  )
+// ─── QR Code generation ───────────────────────────────────────────────────────
+export function generateQRCode(): string {
+  // A pickup code is an opaque, one-time secret. It must not disclose listing
+  // metadata or be reproducible from an identifier and timestamp.
+  return `FB-${crypto.randomBytes(32).toString('base64url')}`
+}
+
+export function hashQRCode(code: string): string {
+  return crypto.createHash('sha256').update(code).digest('base64url')
+}
+
+export function verifyQRCode(code: string, expectedCodeHash: string | null): boolean {
+  if (!expectedCodeHash) return false
+  const supplied = Buffer.from(hashQRCode(code))
+  const expected = Buffer.from(expectedCodeHash)
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected)
 }

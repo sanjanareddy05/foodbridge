@@ -63,39 +63,7 @@ const authLimiter = rateLimit({
 app.use(limiter)
 
 // ─── Parsing & Logging ────────────────────────────────────────────────────────
-// Use raw parsing and tolerant JSON normalization to accept loosely formatted bodies
-app.use(express.raw({ type: '*/*', limit: '10mb', verify: (req: any, _res, buf) => { try { req.rawBody = buf.toString() } catch {} } }))
-
-app.use((req: any, _res, next) => {
-  const contentType = String(req.headers['content-type'] || '')
-  if (!req.rawBody || req.rawBody.length === 0) { req.body = {}; return next() }
-
-  const tryParse = (s: string) => {
-    try { return JSON.parse(s) } catch { return null }
-  }
-
-  const strict = tryParse(req.rawBody)
-  if (strict !== null) { req.body = strict; return next() }
-
-  let t = String(req.rawBody).trim()
-  t = t.replace(/([{,]\s*)([A-Za-z0-9_]+)\s*:/g, '$1"$2":')
-  t = t.replace(/'/g, '"')
-  // Quote UUID-like bare values (e.g. listingId:1d06...)
-  t = t.replace(/:\s*([0-9a-fA-F\-]{36})/g, ': "$1"')
-  t = t.replace(/:\s*([^\s\[{\"\d\-tfn][^,}]*)/g, (_m, val) => {
-    const v = String(val).trim()
-    if (/^(true|false|null|\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?)$/.test(v)) return `: ${v}`
-    if (v.startsWith('"') || v.startsWith('{') || v.startsWith('[')) return `: ${v}`
-    return `: "${v.replace(/"/g, '\\"')}"`
-  })
-
-  const loose = tryParse(t)
-  if (loose !== null) { req.body = loose; return next() }
-
-  req.body = {}
-  return next()
-})
-
+app.use(express.json({ limit: '1mb' }))
 app.use(express.urlencoded({ extended: true }))
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
   stream: { write: msg => logger.http(msg.trim()) },
@@ -151,10 +119,18 @@ async function start() {
 }
 
 // ─── Graceful shutdown ────────────────────────────────────────────────────────
-process.on('SIGTERM', async () => {
-  logger.info('SIGTERM received, shutting down gracefully')
+async function shutdown(signal: string) {
+  logger.info(`${signal} received, shutting down gracefully`)
   await pool.end()
   process.exit(0)
+}
+
+process.on('SIGTERM', async () => {
+  await shutdown('SIGTERM')
+})
+
+process.on('SIGINT', async () => {
+  await shutdown('SIGINT')
 })
 
 process.on('uncaughtException', (err) => {
