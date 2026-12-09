@@ -108,7 +108,9 @@ function mapListing(row) {
 
     assignedVolunteer: row.volunteer_name,
     assignedVolunteerId: row.volunteer_id,
-    assignedVolunteerUserId: row.volunteer_user_id,
+    // The list endpoint returns volunteer_user_id. Keep the alternate alias
+    // for compatibility with listing-detail payloads.
+    assignedVolunteerUserId: row.volunteer_user_id ?? row.assigned_volunteer_user_id ?? null,
     assignedNgo: row.assigned_ngo_id,
 
     qrCode: row.qr_code,
@@ -345,6 +347,7 @@ export function AppProvider({
       type: ACTIONS.SET_VOLUNTEERS,
       payload: rows.map(vol => ({
         id: vol.id,
+        userId: vol.user_id,
         name: vol.name,
         phone: vol.phone,
 

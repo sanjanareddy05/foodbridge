@@ -43,6 +43,10 @@ test('restaurant-to-NGO pickup workflow completes with a one-time QR code', { sk
   const accepted = await request(`/api/listings/${listing.id}/accept`, { method: 'POST', headers: { authorization: `Bearer ${ngo.accessToken}` }, body: JSON.stringify({ volunteerId: suggested.volunteerId }) })
   assert.match(accepted.pickupCode, /^FB-/)
 
+  const listingPage = await request('/api/listings?status=all')
+  const activeListing = listingPage.listings.find((item: { id: string }) => item.id === listing.id)
+  assert.equal(activeListing?.volunteer_user_id, volunteer.user.id)
+
   await request(`/api/listings/${listing.id}/verify-qr`, { method: 'POST', headers: volunteerHeaders, body: JSON.stringify({ qrCode: accepted.pickupCode }) })
   await request(`/api/listings/${listing.id}/deliver`, { method: 'POST', headers: volunteerHeaders, body: '{}' })
 

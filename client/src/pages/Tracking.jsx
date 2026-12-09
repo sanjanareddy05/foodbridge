@@ -111,7 +111,9 @@ export default function Tracking() {
       {/* Active pickup cards */}
       {active.map(l => {
         const step = getStep(l)
-        const canVerifyPickup = user?.role === 'admin' || l.assignedVolunteerUserId === user?.id
+        const assignedVolunteerUserId = l.assignedVolunteerUserId
+          ?? state.volunteers.find(volunteer => volunteer.id === l.assignedVolunteerId)?.userId
+        const canVerifyPickup = user?.role === 'admin' || assignedVolunteerUserId === user?.id
         return (
           <Card key={l.id}>
             <CardHeader>
