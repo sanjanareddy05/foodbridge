@@ -12,22 +12,36 @@ function AcceptModal({ listing, onClose }) {
   const { accept } = useListingActions()
   const [vid, setVid] = useState('')
   const [pickupCode, setPickupCode] = useState('')
+  const [acceptError, setAcceptError] = useState('')
+  const [accepting, setAccepting] = useState(false)
   const [suggestions, setSuggestions] = useState([])
   const [suggestLoading, setSuggestLoading] = useState(false)
   const avail = state.volunteers.filter(v => v.status === 'active')
   const isPersistedListing = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(listing.id)
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!vid) return
+    setAcceptError('')
     if (accept && tokens.access && isPersistedListing) {
-      accept(listing.id, vid).then(result => {
+      setAccepting(true)
+      try {
+        const result = await accept(listing.id, vid)
+        // api.post unwraps the standard { success, data } envelope. Accept a
+        // nested form too so a stale proxy cannot silently hide this one-time code.
+        const code = result?.pickupCode ?? result?.data?.pickupCode
+        if (!code || typeof code !== 'string') {
+          throw new Error('Pickup was accepted, but no verification code was returned. Do not close this dialog; contact support.')
+        }
+        setPickupCode(code)
         showToast(`${listing.name} assigned`, 'success')
-        if (result?.pickupCode) setPickupCode(result.pickupCode)
-        else onClose()
-      }).catch(e => {
-        showToast('Failed to accept pickup', 'error')
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'Failed to accept pickup'
+        setAcceptError(message)
+        showToast(message, 'error')
         console.error(e)
-      })
+      } finally {
+        setAccepting(false)
+      }
       return
     }
     // fallback to local dispatch in demo mode
@@ -113,8 +127,11 @@ function AcceptModal({ listing, onClose }) {
 
         <div style={{ display:'flex',gap:10 }}>
           <Button variant="ghost" onClick={onClose} style={{ flex:1 }}>Cancel</Button>
-          <Button onClick={confirm} disabled={!vid} style={{ flex:2 }}>Confirm pickup</Button>
+          <Button onClick={confirm} disabled={!vid || accepting} style={{ flex:2 }}>
+            {accepting ? 'Creating pickup…' : 'Confirm pickup'}
+          </Button>
         </div>
+        {acceptError && <div style={{ marginTop:10,fontSize:12,color:'#fca5a5',lineHeight:1.45 }}>{acceptError}</div>}
         </>}
       </div>
     </div>
